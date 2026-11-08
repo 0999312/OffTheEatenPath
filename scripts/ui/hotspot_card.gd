@@ -31,7 +31,7 @@ var icon_path: String = "":
 	set(value):
 		icon_path = value
 		if _icon != null:
-			_icon.texture = PanelKit.icon_texture(value, 34.0) if not value.is_empty() else null
+			_icon.texture = PanelKit.icon_texture(value, _icon_size) if not value.is_empty() else null
 
 ## 轻微倾斜：纸是手贴上去的，不会正得一丝不差。单位是度，0 表示摆正。
 var tilt := 0.0:
@@ -62,6 +62,12 @@ var _icon: TextureRect
 var _title_label: Label
 var _subtitle_label: Label
 var _icon_box: StyleBoxFlat
+var _frame: PanelContainer
+## 当前档位的图标/字号（apply_layout 改，_build 时也用它们，避免重建后回退到设计稿尺寸）
+var _icon_size := 34.0
+var _title_px := 21
+var _subtitle_px := 14
+var _show_subtitle := true
 var _hovered := false
 var _focused := false
 ## hover / focus 的缩放；和 _process 里压回 rotation 的那套互不干扰
@@ -92,28 +98,58 @@ func _build() -> void:
 	_icon_box.content_margin_top = 0.0
 	_icon_box.content_margin_right = 0.0
 	_icon_box.content_margin_bottom = 0.0
-	var frame := PanelContainer.new()
-	frame.add_theme_stylebox_override("panel", _icon_box)
-	frame.custom_minimum_size = ICON_BOX_SIZE
-	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(frame)
+	_frame = PanelContainer.new()
+	_frame.add_theme_stylebox_override("panel", _icon_box)
+	_frame.custom_minimum_size = Vector2(_icon_size + 22.0, _icon_size + 22.0)
+	_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_frame)
 
-	_icon = PanelKit.icon("", 34.0)
+	_icon = PanelKit.icon("", _icon_size)
 	_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	frame.add_child(_icon)
+	_frame.add_child(_icon)
 
-	_title_label = PanelKit.label("", 21, PanelKit.INK)
+	_title_label = PanelKit.label("", _title_px, PanelKit.INK)
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_title_label)
 
-	_subtitle_label = PanelKit.label("", 14, PanelKit.INK_SOFT)
+	_subtitle_label = PanelKit.label("", _subtitle_px, PanelKit.INK_SOFT)
 	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_subtitle_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subtitle_label.visible = _show_subtitle
 	box.add_child(_subtitle_label)
+
+
+## 紧凑档（横屏手机/竖屏）换尺寸与字号：卡片、图标框、两行文字一起缩。
+## 只改已建节点，不重建结构——换档位时 main 会整列重造，这里给「已存在但换了尺寸」兜底。
+func apply_layout(look: Dictionary) -> void:
+	custom_minimum_size = look.get("size", CARD_SIZE)
+	_icon_size = float(look.get("icon", 34.0))
+	_title_px = int(look.get("title", 21))
+	_subtitle_px = int(look.get("subtitle", 14))
+	_show_subtitle = bool(look.get("show_subtitle", true))
+	var icon_box := float(look.get("icon_box", _icon_size + 22.0))
+	if _frame != null:
+		_frame.custom_minimum_size = Vector2(icon_box, icon_box)
+	if _icon != null:
+		_icon.custom_minimum_size = Vector2(_icon_size, _icon_size)
+		if not icon_path.is_empty():
+			_icon.texture = PanelKit.icon_texture(icon_path, _icon_size)
+	if _title_label != null:
+		_title_label.add_theme_font_size_override("font_size", PanelKit.scaled(_title_px))
+	if _subtitle_label != null:
+		_subtitle_label.add_theme_font_size_override("font_size", PanelKit.scaled(_subtitle_px))
+		_subtitle_label.visible = _show_subtitle
+		# 窄档副标题只留一行：autowrap 在 240 宽的卡里会把长句压成一字一行，
+		# 最小值被算成 90 多高，整块入口因此被撑到两倍高。裁一行足够提示。
+		var wrap := bool(look.get("subtitle_wrap", true))
+		_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+		_subtitle_label.clip_text = not wrap
+	_apply_tilt()
+	_refresh_lift()
 
 
 ## 红点画在卡片右上角：PanelContainer 会把所有子控件撑满内容区，
@@ -180,7 +216,11 @@ func _process(_delta: float) -> void:
 
 
 func _apply_tilt() -> void:
-	pivot_offset = CARD_SIZE * 0.5
+	# pivot 跟着当前尺寸走：紧凑档卡片比 CARD_SIZE 小，用固定 pivot 会让旋转轴偏出去
+	var center := size * 0.5
+	if center.x <= 0.0 or center.y <= 0.0:
+		center = CARD_SIZE * 0.5
+	pivot_offset = center
 	rotation = deg_to_rad(tilt)
 
 
@@ -206,7 +246,10 @@ func _refresh_lift() -> void:
 		return
 	if _lift_tween != null and _lift_tween.is_valid():
 		_lift_tween.kill()
-	pivot_offset = CARD_SIZE * 0.5
+	var center := size * 0.5
+	if center.x <= 0.0 or center.y <= 0.0:
+		center = CARD_SIZE * 0.5
+	pivot_offset = center
 	_lift_tween = create_tween()
 	_lift_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_lift_tween.tween_property(self, "scale", Vector2(target, target), 0.16)

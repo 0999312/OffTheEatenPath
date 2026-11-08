@@ -32,14 +32,14 @@ func _build(letter: LetterDef) -> void:
 	clear_content()
 	var body := PanelKit.label(letter.localized(&"body"), 18)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.custom_minimum_size.x = TEXT_WIDTH
+	body.custom_minimum_size.x = PanelKit.fitted(TEXT_WIDTH)
 	content.add_child(body)
 	if not letter.localized(&"description").is_empty():
 		content.add_child(PanelKit.hint(letter.localized(&"description"), TEXT_WIDTH))
 	if not letter.handwriting.is_empty():
 		var hand := PanelKit.label(I18n.t("ui.letter.handwriting_%s" % letter.handwriting), 14, PanelKit.INK_DIM)
 		hand.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		hand.custom_minimum_size.x = TEXT_WIDTH
+		hand.custom_minimum_size.x = PanelKit.fitted(TEXT_WIDTH)
 		content.add_child(hand)
 	if letter.has_task():
 		content.add_child(PanelKit.divider())
@@ -75,7 +75,7 @@ func _build_task(letter: LetterDef) -> void:
 	if not letter.localized(&"task_body").is_empty():
 		var task_body := PanelKit.label(letter.localized(&"task_body"), 17, PanelKit.INK_SOFT)
 		task_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		task_body.custom_minimum_size.x = TEXT_WIDTH - 60.0
+		task_body.custom_minimum_size.x = PanelKit.fitted(TEXT_WIDTH - 60.0)
 		box.add_child(task_body)
 
 	var goal := PanelKit.hbox(12)

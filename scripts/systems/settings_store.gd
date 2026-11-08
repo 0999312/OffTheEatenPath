@@ -12,6 +12,8 @@ const DEFAULT_PATH := "user://settings.cfg"
 const SECTION_GENERAL := "general"
 const SECTION_AUDIO := "audio"
 const SECTION_CRAFT := "craft"
+## 键位/手柄绑定（InputBindings 读写；与存档无关）
+const SECTION_INPUT := "input"
 const KEY_LOCALE := "locale"
 ## 灶台上次选中的配方键（空串 = 没选过）
 const KEY_LAST_RECIPE := "last_recipe"
@@ -48,6 +50,23 @@ static func set_value(section: String, key: String, value: Variant) -> bool:
 	var config := ConfigFile.new()
 	config.load(path)  # 文件不存在也没关系，下一步会新建
 	config.set_value(section, key, value)
+	var err := config.save(path)
+	if err != OK:
+		push_warning("[SettingsStore] 设置写入失败（错误码 %d）：%s" % [err, path])
+		return false
+	return true
+
+
+## 彻底删掉一个 section（输入绑定「恢复默认」用）；文件不存在也算成功。
+static func erase_section(section: String) -> bool:
+	var config := ConfigFile.new()
+	var load_err := config.load(path)
+	if load_err != OK and load_err != ERR_FILE_NOT_FOUND:
+		push_warning("[SettingsStore] 设置读取失败（错误码 %d）：%s" % [load_err, path])
+		return false
+	if not config.has_section(section):
+		return true
+	config.erase_section(section)
 	var err := config.save(path)
 	if err != OK:
 		push_warning("[SettingsStore] 设置写入失败（错误码 %d）：%s" % [err, path])

@@ -33,6 +33,11 @@ const AUDIO_BUSES: Array[String] = ["Master", "Music", "UI"]
 ## 背景音乐轮播的检查间隔：一秒两次足够，切歌晚半秒听不出来。
 const MUSIC_POLL_INTERVAL := 0.5
 
+## 手柄确认/返回键：项目输入表只有键盘与方向键，A/B 在启动时补进 InputMap。
+## 不写进 project.godot 的事件序列化，避免手改资源时把键盘映射弄丢。
+const GAMEPAD_ACCEPT_BUTTON := JOY_BUTTON_A
+const GAMEPAD_CANCEL_BUTTON := JOY_BUTTON_B
+
 var _music_poll := 0.0
 
 ## 面板登记表：ResourceLocation 字符串 → 场景 / 层级 / 缓存策略
@@ -116,7 +121,12 @@ const TOAST_DEFS := {
 }
 
 func _ready() -> void:
+	_ensure_gamepad_bindings()
 	_migrate_user_dir()
+	# 默认键位要在 A/B 补完之后抓，玩家覆盖要在读语言之前应用；
+	# 两者都只碰 InputMap，不依赖内容加载。
+	InputBindings.capture_defaults()
+	InputBindings.apply_saved()
 	_load_localization()
 	_apply_window_title()
 	_apply_audio_settings()
@@ -151,6 +161,31 @@ func _exit_tree() -> void:
 
 func _on_language_changed(_event: Event) -> void:
 	_apply_window_title()
+
+
+# ─── 手柄 ───
+
+## 把 A/B 接到框架的 ui_accept / ui_cancel：所有面板与卡片都走这两个动作，
+## 补在这里，手柄就能和键盘、鼠标共用同一套焦点逻辑。
+func _ensure_gamepad_bindings() -> void:
+	_add_joypad_button(&"ui_accept", GAMEPAD_ACCEPT_BUTTON)
+	_add_joypad_button(&"ui_cancel", GAMEPAD_CANCEL_BUTTON)
+
+
+## device = -1 表示「任意手柄」，与内置 ui_up/down 的写法一致。
+## 只要这个动作已经有任意手柄按钮就跳过：玩家可能把 ui_accept 改成 X，
+## 这里再塞回 A 会把自定义覆盖掉；默认 A/B 由 project.godot 之外的这一次补齐。
+func _add_joypad_button(action: StringName, button: JoyButton) -> void:
+	if not InputMap.has_action(action):
+		push_warning("GameBootstrap: 输入动作不存在: %s" % action)
+		return
+	for event in InputMap.action_get_events(action):
+		if event is InputEventJoypadButton:
+			return
+	var mapping := InputEventJoypadButton.new()
+	mapping.button_index = button
+	mapping.device = -1
+	InputMap.action_add_event(action, mapping)
 
 
 # ─── 用户目录 ───

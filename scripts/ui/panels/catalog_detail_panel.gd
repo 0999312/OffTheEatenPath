@@ -118,7 +118,7 @@ func _build(def: GameDef) -> void:
 	elif not def.localized(&"description").is_empty():
 		var body := PanelKit.label(def.localized(&"description"), 18)
 		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.custom_minimum_size.x = 660
+		body.custom_minimum_size.x = PanelKit.fitted(660.0)
 		content.add_child(body)
 
 	# 信件不只是图鉴里的一行「第几封」：已经收到的信，正文也应该能在书架上重读。
@@ -130,7 +130,7 @@ func _build(def: GameDef) -> void:
 			content.add_child(PanelKit.divider())
 			var letter_body := PanelKit.label(letter.localized(&"body"), 18)
 			letter_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			letter_body.custom_minimum_size.x = 660
+			letter_body.custom_minimum_size.x = PanelKit.fitted(660.0)
 			content.add_child(letter_body)
 
 	# 事实按区块排：来源 / 价值 / 做法 / 规格，各带小标题与「标签 · 值」两列。
@@ -297,7 +297,7 @@ func _add_section(section: Dictionary, discovered: bool) -> void:
 	if discovered and not intro.is_empty():
 		var note := PanelKit.label(intro, 16, PanelKit.INK_SOFT)
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		note.custom_minimum_size.x = 660
+		note.custom_minimum_size.x = PanelKit.fitted(660.0)
 		content.add_child(note)
 	for row in rows:
 		var line := PanelKit.hbox(12)

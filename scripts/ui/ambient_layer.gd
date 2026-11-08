@@ -46,6 +46,10 @@ const COIN_REWARD := 1
 
 var _sign: Control
 var _sign_content: HBoxContainer
+## 紧凑档（竖屏/中宽）画布放不下便条：整条隐藏，招牌菜入口改挂 HUD 的卡
+var _kind: LayoutProfile.Kind = LayoutProfile.Kind.WIDE
+## 菜单弹出的锚点：宽屏用便条，紧凑档用 HUD 的招牌菜卡
+var _menu_anchor: Control
 ## 两级菜单：先选哪一档，再选哪道菜。菜单是 Window，不进便条布局，也不进存档。
 var _slot_menu: PopupMenu
 var _food_menu: PopupMenu
@@ -283,8 +287,23 @@ func _build_menus() -> void:
 
 func _on_sign_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_menu_anchor = null
 		_open_slot_menu()
 		accept_event()
+
+
+## 换档位：便条只在宽屏可用；紧凑档由 HUD 的招牌菜卡接管入口。
+func apply_layout(kind: LayoutProfile.Kind) -> void:
+	_kind = kind
+	if _sign == null:
+		return
+	_sign.visible = _kind == LayoutProfile.Kind.WIDE
+
+
+## HUD 招牌菜卡点开菜单：菜单贴着那张卡的下沿弹出。
+func open_signature_menu(anchor: Control) -> void:
+	_menu_anchor = anchor
+	_open_slot_menu()
 
 
 func _open_slot_menu() -> void:
@@ -332,9 +351,15 @@ func _clear_signature() -> void:
 		GameState.set_signature_slot(slot, "")
 
 
-## 菜单贴着便条下沿弹出；按钮用的是旋转控件，取它的全局矩形才不会落在胶带外面
+## 菜单贴着锚点下沿弹出；便条是旋转控件，取它的全局矩形才不会落在胶带外面。
+## 紧凑档便条隐藏，锚点换成 HUD 的招牌菜卡（没旋转，同一套矩形逻辑仍然成立）。
 func _popup_under_sign(menu: PopupMenu) -> void:
-	var rect := _sign.get_global_rect()
+	var anchor: Control = _sign
+	if is_instance_valid(_menu_anchor):
+		anchor = _menu_anchor
+	if anchor == null or not is_instance_valid(anchor):
+		return
+	var rect := anchor.get_global_rect()
 	var at := Vector2i(int(rect.position.x), int(rect.end.y + 4.0))
 	menu.reset_size()
 	menu.popup(Rect2i(at, Vector2i.ZERO))

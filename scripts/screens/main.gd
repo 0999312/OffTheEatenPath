@@ -77,6 +77,8 @@ const RIGHT_HOTSPOTS := [
 
 @onready var _hud: GameHud = $HudLayer/Hud
 @onready var _hud_layer: CanvasLayer = $HudLayer
+@onready var _ambient: AmbientLayer = $Room/Ambient
+@onready var _sunlight: Node = $Backdrop/Sunlight
 @onready var _bridge: GameBridge = $GameBridge
 @onready var _room: Control = $Room
 @onready var _left_rail: VBoxContainer = $Room/Desktop/LeftRail
@@ -86,6 +88,8 @@ const RIGHT_HOTSPOTS := [
 @onready var _harvest: HarvestLayer = $Room/Harvest
 
 var _table_accumulator := 0.0
+## 呼吸动画的节拍计数（12fps）：只在节拍变化时更新 modulate
+var _breath_beat := -1
 var _table_signature := ""
 ## 桌面小动效的时钟：只驱动透明度呼吸，不参与任何数值结算
 var _ambient_time := 0.0
@@ -97,20 +101,27 @@ var _time_labels: Array[Label] = []
 var _research_hint_active := false
 ## 房间入口卡：按面板 ID 记住，图鉴有新发现时给对应卡片点红点
 var _hotspot_cards: Dictionary = {}
+## 手柄第一次输入时房间里还没有焦点：Godot 的方向键在无焦点时不会自己找控件，
+## 所以接住首个手柄事件，等这一帧走完再把焦点落到第一张入口卡。
+var _focus_intent_queued := false
 ## 三步引导条（新档才出现；老档 tutorial_done 为真时自己收起）
 var _tutorial_bar: TutorialBar
+## 紧凑档把左右两列入口并成一块网格；宽档下它隐藏，仍用两列 rail
+var _stack_grid: Control
+## 改画布尺寸会触发 resized，这里挡住重入，避免布局在信号里自我递归
+var _applying_layout := false
 
 
 func _ready() -> void:
 	_build_tutorial_bar()
-	_layout_room()
-	resized.connect(_layout_room)
+	resized.connect(_on_root_resized)
+	_apply_layout(LayoutProfile.kind_for(LayoutProfile.detect_size()))
 	_hud.panel_requested.connect(_on_panel_requested)
+	_hud.signature_requested.connect(_on_signature_requested)
 	_research_hint_active = GameState.has_unresearched_recipes()
-	_build_hotspots(_left_rail, LEFT_HOTSPOTS)
 	_add_table_shadow()
 	_add_tape()
-	_build_hotspots(_right_rail, RIGHT_HOTSPOTS)
+	_wire_hud_focus()
 	EventBus.subscribe(EVENT_MATERIAL, _on_table_changed)
 	EventBus.subscribe(EVENT_CRAFT, _on_table_changed)
 	EventBus.subscribe(EVENT_RESEARCH_DONE, _on_table_changed)
@@ -147,9 +158,58 @@ func _exit_tree() -> void:
 	EventBus.unsubscribe(EVENT_LETTER_READ, _on_letter_read)
 
 
+## 手柄在空焦点下按方向键/A：先给房间一个落脚点，否则事件会被直接丢掉。
+## 面板打开时不动焦点（面板自己会抓第一个控件），关面板时 game_panel 会还给原控件。
+func _input(event: InputEvent) -> void:
+	if _focus_intent_queued or get_viewport().gui_get_focus_owner() != null:
+		return
+	if UIManager.get_top_panel(UILayer.NORMAL) != null:
+		return
+	if UIManager.get_top_panel(UILayer.POPUP) != null:
+		return
+	var is_joypad := event is InputEventJoypadButton and (event as InputEventJoypadButton).pressed
+	if not is_joypad and event is InputEventJoypadMotion:
+		is_joypad = absf((event as InputEventJoypadMotion).axis_value) > 0.5
+	if not is_joypad:
+		return
+	_focus_intent_queued = true
+	_focus_first_hotspot.call_deferred()
+
+
+func _focus_first_hotspot() -> void:
+	_focus_intent_queued = false
+	if get_viewport().gui_get_focus_owner() != null:
+		return
+	# 固定给灶台，避免依赖字典顺序；它不可用时再退到任意一张可见卡。
+	var preferred := _hotspot_cards.get(UIKeys.CRAFT) as Control
+	if _can_take_focus(preferred):
+		preferred.grab_focus()
+		return
+	_focus_any_hotspot()
+
+
+func _can_take_focus(control: Control) -> bool:
+	return control != null and control.is_visible_in_tree() 		and control.focus_mode == Control.FOCUS_ALL
+
+
+func _focus_any_hotspot() -> bool:
+	for card in _hotspot_cards.values():
+		var control := card as Control
+		if not _can_take_focus(control):
+			continue
+		control.grab_focus()
+		return true
+	return false
+
+
 func _process(delta: float) -> void:
 	_ambient_time += delta
-	_breathe_bars()
+	# 呼吸动画压到 12fps：每帧改 modulate 会让每张进行中的卡片每帧重绘，
+	# 视觉上看不出差别，却白送一份 CanvasItem 的重建。
+	var beat := int(_ambient_time * 12.0)
+	if beat != _breath_beat:
+		_breath_beat = beat
+		_breathe_bars()
 	_table_accumulator += delta
 	if _table_accumulator < TABLE_TICK:
 		return
@@ -177,6 +237,11 @@ func _on_panel_requested(panel_id: String, data: Dictionary) -> void:
 
 func _on_tutorial_target_requested(panel_id: String) -> void:
 	_bridge.toggle_panel(panel_id)
+
+
+## 紧凑档 HUD 的招牌菜卡：菜单仍由 AmbientLayer 管，锚点用那张卡
+func _on_signature_requested() -> void:
+	_ambient.open_signature_menu(_hud.get_signature_card())
 
 
 ## 引导每推进一步就落盘一次：跳过/走完后立刻关窗口也不会再弹（不是每帧写）
@@ -240,6 +305,7 @@ func _refresh_research_hint() -> void:
 	PanelKit.clear(_right_rail)
 	# 右栏重建后 _build_hotspots 会用新卡覆盖字典里的对应项；左栏不重建，别误清。
 	_build_hotspots(_right_rail, RIGHT_HOTSPOTS)
+	_wire_hud_focus()
 	_refresh_hotspot_dots()
 	if _tutorial_bar != null:
 		_tutorial_bar.refresh_target()
@@ -252,23 +318,116 @@ func _on_state_restored(_event: Event) -> void:
 	_refresh_research_hint()
 
 
+## 窗口尺寸变了：档位不变就只挪房间；跨档才整屏重建一次。
+## 改画布尺寸本身会再触发一次 resized，_applying_layout 把那次挡掉。
+func _on_root_resized() -> void:
+	if _applying_layout:
+		return
+	var kind := LayoutProfile.kind_for(LayoutProfile.detect_size())
+	if kind != LayoutProfile.current_kind:
+		_apply_layout(kind)
+		return
+	_layout_room()
+
+
+## 换档：画布尺寸、字号倍率、HUD / 采集带 / 入口 / 引导条一起重建。
+## 面板打开时换档（极少见）不重建面板，下次打开会按新字号生成。
+func _apply_layout(kind: LayoutProfile.Kind) -> void:
+	if _applying_layout:
+		return
+	_applying_layout = true
+	LayoutProfile.current_kind = kind
+	LayoutProfile.apply_window(get_window(), kind)
+	PanelKit.font_scale = LayoutProfile.font_scale_for(kind)
+	# 紧凑档卡片只有画布宽 -24，hint 的 640/660 排版提示必须收窄，否则撑破面板
+	PanelKit.fit_width = 0.0 if kind == LayoutProfile.Kind.WIDE else LayoutProfile.canvas_for(kind).x - 96.0
+	_hud.apply_layout(kind)
+	_harvest.apply_layout(kind)
+	_ambient.apply_layout(kind)
+	# 紧凑档关掉全屏 god rays（见 SunlightLayer.apply_quality）
+	_sunlight.call("apply_quality", kind != LayoutProfile.Kind.WIDE)
+	if _tutorial_bar != null:
+		_tutorial_bar.apply_layout(kind)
+	_rebuild_hotspots()
+	_wire_hud_focus()
+	_layout_room()
+	_applying_layout = false
+
+
 ## 房间是固定 1280×720 的一张桌子：窗口比它宽或比它高时，多出来的地方是纸面与地板，
 ## 而不是黑边。`window/stretch/aspect="expand"` 只让视口在一个方向上变大，所以这里
 ## 只需要把房间居中；HUD 也贴着这块矩形，免得它在宽屏上飘到屏幕边缘、跟桌子脱开。
+## 紧凑档房间改为铺满视口，HUD / 桌面 / 入口网格按 LayoutProfile 的矩形表摆放。
 func _layout_room() -> void:
 	var viewport_size := size
 	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
 		return
-	var origin := ((viewport_size - ROOM_SIZE) * 0.5).round()
-	_room.position = origin
-	_room.size = ROOM_SIZE
-	_hud.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_hud.position = origin
-	_hud.size = ROOM_SIZE
+	if LayoutProfile.current_kind == LayoutProfile.Kind.WIDE:
+		var origin := ((viewport_size - ROOM_SIZE) * 0.5).round()
+		_room.position = origin
+		_room.size = ROOM_SIZE
+		_hud.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_hud.position = origin
+		_hud.size = ROOM_SIZE
+		if _tutorial_bar != null:
+			_tutorial_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			_tutorial_bar.position = origin
+			_tutorial_bar.size = ROOM_SIZE
+		# 竖屏时桌面被 _place_rect 改成铺满视口；切回宽档要还原 tscn 里的固定矩形，
+		# 否则桌面留在竖屏尺寸（1024×768 实测只画左上角一块）。
+		_table.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_table.position = Vector2(248.0, 132.0)
+		_table.size = Vector2(784.0, 476.0)
+		return
+	var rects := LayoutProfile.layout_for(LayoutProfile.current_kind, viewport_size)
+	_room.position = Vector2.ZERO
+	_room.size = viewport_size
+	_place_rect(_hud, rects["hud"] as Rect2)
+	_place_rect(_table, rects["table"] as Rect2)
+	if _stack_grid != null:
+		_place_rect(_stack_grid, rects["grid"] as Rect2)
 	if _tutorial_bar != null:
 		_tutorial_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		_tutorial_bar.position = origin
-		_tutorial_bar.size = ROOM_SIZE
+		_tutorial_bar.position = Vector2.ZERO
+		_tutorial_bar.size = viewport_size
+		_tutorial_bar.apply_rect(rects["tutorial"] as Rect2)
+
+
+func _place_rect(control: Control, rect: Rect2) -> void:
+	control.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	control.position = rect.position
+	control.size = rect.size
+
+
+## 手柄从房间上到顶栏：HUD 挂在独立 CanvasLayer，Godot 的方向键不会跨层找邻居，
+## 所以左右两列的第一张卡与顶栏的图鉴卡/设置钮之间手动接两条边。
+## 面板关掉时 game_panel 会把焦点还给入口卡，这一对边保证还能再上来。
+func _wire_hud_focus() -> void:
+	var left := _hotspot_cards.get(UIKeys.CRAFT) as Control
+	var right := _hotspot_cards.get(UIKeys.CATALOG) as Control
+	var catalog := _hud.get_catalog_card()
+	var settings := _hud.get_settings_button()
+	_link_focus(left, catalog, "top")
+	_link_focus(catalog, left, "bottom")
+	_link_focus(right, settings, "top")
+	_link_focus(settings, right, "bottom")
+
+
+func _link_focus(from: Control, to: Control, side: String) -> void:
+	if from == null or to == null:
+		return
+	if not is_instance_valid(from) or not is_instance_valid(to):
+		return
+	var path := from.get_path_to(to)
+	match side:
+		"top":
+			from.focus_neighbor_top = path
+		"bottom":
+			from.focus_neighbor_bottom = path
+		"left":
+			from.focus_neighbor_left = path
+		"right":
+			from.focus_neighbor_right = path
 
 
 # --- 房间入口 -------------------------------------------------------------
@@ -276,11 +435,8 @@ func _layout_room() -> void:
 
 ## 切语言：房间入口与桌面都要重译；桌面用清签名强制重建
 func _on_language_changed(_event: Event) -> void:
-	PanelKit.clear(_left_rail)
-	PanelKit.clear(_right_rail)
-	_hotspot_cards.clear()
-	_build_hotspots(_left_rail, LEFT_HOTSPOTS)
-	_build_hotspots(_right_rail, RIGHT_HOTSPOTS)
+	_rebuild_hotspots()
+	_wire_hud_focus()
 	_refresh_hotspot_dots()
 	_table_signature = ""
 	_refresh_table()
@@ -288,26 +444,96 @@ func _on_language_changed(_event: Event) -> void:
 		_tutorial_bar.refresh_target()
 
 
+## 宽档用左右两列 rail；竖屏把六张卡并成一块（三列两行）。
+## 不用 GridContainer：它的列数按自身宽度反推，在「先摆位置再填子项」的顺序下会把
+## 六张卡排成一列、把容器撑到两倍高（实测 500×859）。显式 HBox/VBox 的行数固定，
+## 尺寸只由 _place_rect 决定。
+func _rebuild_hotspots() -> void:
+	PanelKit.clear(_left_rail)
+	PanelKit.clear(_right_rail)
+	_hotspot_cards.clear()
+	if LayoutProfile.current_kind == LayoutProfile.Kind.WIDE:
+		_left_rail.visible = true
+		_right_rail.visible = true
+		_drop_stack_board()
+		_build_hotspots(_left_rail, LEFT_HOTSPOTS)
+		_build_hotspots(_right_rail, RIGHT_HOTSPOTS)
+		return
+	_left_rail.visible = false
+	_right_rail.visible = false
+	_place_rect(_build_stack_board(), _grid_rect())
+
+
+## 当前档位的入口网格矩形。
+func _grid_rect() -> Rect2:
+	var rects := LayoutProfile.layout_for(LayoutProfile.current_kind, size)
+	return rects["grid"] as Rect2
+
+
+## 丢掉旧的紧凑档入口容器（换档或换语言时整块重建）。
+func _drop_stack_board() -> void:
+	if _stack_grid != null and is_instance_valid(_stack_grid):
+		var parent := _stack_grid.get_parent()
+		if parent != null:
+			parent.remove_child(_stack_grid)
+		_stack_grid.queue_free()
+	_stack_grid = null
+
+
+## 建紧凑档入口：竖屏三列两行。返回容器根。
+func _build_stack_board() -> Control:
+	_drop_stack_board()
+	var entries: Array = []
+	entries.append_array(LEFT_HOTSPOTS)
+	entries.append_array(RIGHT_HOTSPOTS)
+	var look := LayoutProfile.hotspot_look(LayoutProfile.current_kind)
+	# 列数跟着矩形表走：竖屏现在是三列两行，少占一行高度
+	var columns := int(LayoutProfile.layout_for(LayoutProfile.current_kind, size).get("columns", 2))
+	var column := VBoxContainer.new()
+	column.name = "HotspotColumn"
+	column.add_theme_constant_override("separation", 10)
+	for index in range(0, entries.size(), columns):
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 10)
+		for offset in range(columns):
+			if index + offset >= entries.size():
+				break
+			var card := _make_hotspot_card(entries[index + offset])
+			card.apply_layout(look)
+			row.add_child(card)
+		column.add_child(row)
+	_stack_grid = column
+	_table.get_parent().add_child(_stack_grid)
+	_stack_grid.visible = true
+	return _stack_grid
+
+
 func _build_hotspots(rail: VBoxContainer, entries: Array) -> void:
 	for entry in entries:
-		var card := HotspotCard.new()
-		var panel_id := String(entry["panel"])
-		card.title = I18n.t(String(entry["title"]))
-		# 还有没试出来的菜：桌面这张卡换成一句「去试试」。
-		# 不补发信（读过的信不会再读一遍），靠桌面这次常驻提醒把人领过去。
-		var subtitle_key := String(entry["subtitle"])
-		if panel_id == UIKeys.RESEARCH and GameState.has_unresearched_recipes():
-			subtitle_key = "ui.hotspot.research_subtitle_hint"
-		card.subtitle = I18n.t(subtitle_key)
-		card.set_meta(&"base_subtitle", subtitle_key)
-		card.icon_path = PanelKit.ICON_ROOT + String(entry["icon"])
-		if entry.has("accent"):
-			card.accent = entry["accent"]
-		if entry.has("tilt"):
-			card.tilt = float(entry["tilt"])
-		card.pressed.connect(func() -> void: _bridge.toggle_panel(panel_id))
-		rail.add_child(card)
-		_hotspot_cards[panel_id] = card
+		rail.add_child(_make_hotspot_card(entry))
+
+
+## 一张入口卡：文案、图标、倾斜与点击都在这儿配，rail 与网格共用。
+func _make_hotspot_card(entry: Dictionary) -> HotspotCard:
+	var card := HotspotCard.new()
+	var panel_id := String(entry["panel"])
+	card.title = I18n.t(String(entry["title"]))
+	# 还有没试出来的菜：桌面这张卡换成一句「去试试」。
+	# 不补发信（读过的信不会再读一遍），靠桌面这次常驻提醒把人领过去。
+	var subtitle_key := String(entry["subtitle"])
+	if panel_id == UIKeys.RESEARCH and GameState.has_unresearched_recipes():
+		subtitle_key = "ui.hotspot.research_subtitle_hint"
+	card.subtitle = I18n.t(subtitle_key)
+	card.set_meta(&"base_subtitle", subtitle_key)
+	card.icon_path = PanelKit.ICON_ROOT + String(entry["icon"])
+	if entry.has("accent"):
+		card.accent = entry["accent"]
+	if entry.has("tilt"):
+		card.tilt = float(entry["tilt"])
+	card.pressed.connect(func() -> void: _bridge.toggle_panel(panel_id))
+	_hotspot_cards[panel_id] = card
+	return card
 
 
 ## 桌面白纸投下的影子：只有一张纸，右下那圈渐隐说明它离桌面有多高

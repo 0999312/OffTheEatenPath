@@ -122,9 +122,14 @@ func _rebuild() -> void:
 	# 先设 current_tab 再接信号：重建时不会补发一次 tab_changed（切页音 + 白重画一遍）
 	bar.tab_changed.connect(_on_tab_changed)
 	# 设备状态挂在页签右边：三个页签都看得见，不占滚动区的高度
-	var bar_row := PanelKit.hbox(12)
+	# 竖屏一行放不下页签 + 状态，改成上下两行，状态文字换行。
+	var compact := LayoutProfile.current_kind != LayoutProfile.Kind.WIDE
+	var bar_row: BoxContainer = PanelKit.vbox(6) if compact else PanelKit.hbox(12)
 	bar_row.add_child(bar)
-	bar_row.add_child(PanelKit.label(_desk_summary_text(), 15, PanelKit.INK_SOFT))
+	var summary := PanelKit.label(_desk_summary_text(), 15, PanelKit.INK_SOFT)
+	if compact:
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bar_row.add_child(summary)
 	toolbar.add_child(bar_row)
 	# 常驻提示：还剩几个方向、下一步怎么动手（D10）。候选见底时换成鼓励句，
 	# 不写「0 个方向」——那看着像坏了。
@@ -491,8 +496,10 @@ func _empty_slot() -> PanelContainer:
 
 
 ## 页脚：左边「试一试」+ 一句为什么不能试，右边升级研究台（没有下一级就不放）。
-func _action_row() -> HBoxContainer:
-	var row := PanelKit.hbox(12)
+func _action_row() -> BoxContainer:
+	var compact := LayoutProfile.current_kind != LayoutProfile.Kind.WIDE
+	# 竖屏一行放不下「试一试」+ 说明 + 升级按钮，改成上下排。
+	var row: BoxContainer = PanelKit.vbox(12) if compact else PanelKit.hbox(12)
 	var box := PanelKit.vbox(6)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var can_try := _picked.size() >= MIN_PICKS and _picked.size() <= MAX_PICKS \

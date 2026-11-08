@@ -30,6 +30,8 @@ var _step_index := -1
 var _hint_target: Control
 var _hint_original := Color.WHITE
 var _pulse: Tween
+## 当前布局档位；由 main 在窗口尺寸变化时通过 apply_layout() 推下来
+var _kind: LayoutProfile.Kind = LayoutProfile.Kind.WIDE
 
 
 func _ready() -> void:
@@ -57,11 +59,7 @@ func _exit_tree() -> void:
 func _build() -> void:
 	_panel = PanelKit.paper(PanelKit.CARD_HI, 10)
 	_panel.name = "TutorialCard"
-	_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_panel.offset_left = 150.0
-	_panel.offset_right = -150.0
-	_panel.offset_top = -104.0
-	_panel.offset_bottom = -18.0
+	_apply_anchor()
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_panel)
 
@@ -98,6 +96,58 @@ func _build() -> void:
 	_skip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_skip.pressed.connect(_on_skip_pressed)
 	row.add_child(_skip)
+
+
+## 换档位：宽屏贴房间下沿；紧凑档的矩形由 main._layout_room() 通过 apply_rect() 下发
+func apply_layout(kind: LayoutProfile.Kind) -> void:
+	_kind = kind
+	if _panel == null:
+		return
+	_apply_anchor()
+	if _body != null:
+		_body.custom_minimum_size.x = 560.0 if _kind == LayoutProfile.Kind.WIDE else 0.0
+	_sync_compact()
+	_sync_input()
+
+
+## 紧凑档：由 main 直接给矩形（竖屏夹在入口网格与采集带之间；中宽压桌面上沿或独占一行）
+func apply_rect(rect: Rect2) -> void:
+	if _panel == null:
+		return
+	_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_panel.position = rect.position
+	_panel.size = rect.size
+	_sync_compact()
+	_sync_input()
+
+
+## 矮条只留标题 + 按钮：68/72 高放不下标题、正文、按钮三行
+func _sync_compact() -> void:
+	if _body == null:
+		return
+	_body.visible = _panel.size.y >= 80.0
+
+
+## 宽屏教程条贴在房间下沿、下面没有可点的东西，保持穿透；
+## 紧凑档它压在「看看仓库」那一行上，必须自己拦住点击，别让误触穿透到按钮。
+func _sync_input() -> void:
+	if _panel == null:
+		return
+	_panel.mouse_filter = (
+		Control.MOUSE_FILTER_IGNORE
+		if _kind == LayoutProfile.Kind.WIDE
+		else Control.MOUSE_FILTER_STOP
+	)
+
+
+func _apply_anchor() -> void:
+	if _kind != LayoutProfile.Kind.WIDE:
+		return
+	_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_panel.offset_left = 150.0
+	_panel.offset_right = -150.0
+	_panel.offset_top = -104.0
+	_panel.offset_bottom = -18.0
 
 
 func _sync() -> void:

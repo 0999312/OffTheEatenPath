@@ -11,6 +11,8 @@ extends Control
 
 ## 面板入口被按下（面板 ID + 可选的打开参数）；由场景根节点决定怎么开
 signal panel_requested(panel_id: String, data: Dictionary)
+## 紧凑档的「招牌菜」按钮：便条在窄画布上放不下，入口改挂 HUD，菜单仍由 AmbientLayer 管
+signal signature_requested
 
 const THEME_PATH := "res://resources/themes/paper_theme.tres"
 const EVENT_COIN := &"CoinChangedEvent"
@@ -23,10 +25,15 @@ const EVENT_RESTORED := &"StateRestoredEvent"
 
 ## 顶栏高度：卡片与设置按钮共用同一个基准（字号调大后由 54 提到 58）
 const HUD_HEIGHT := 58.0
+## 紧凑档（竖屏）两行 HUD 的总高，和 LayoutProfile.layout_for() 里的 132 对齐
+const HUD_NARROW_HEIGHT := 132.0
 const EVENT_MATERIAL := &"MaterialChangedEvent"
 const EVENT_ORDER := &"OrderChangedEvent"
 const EVENT_LANGUAGE := &"LanguageChangedEvent"
 const EVENT_CATALOG_SEEN := &"CatalogSeenEvent"
+
+## 当前布局档位；由 main 在窗口尺寸变化时通过 apply_layout() 推下来
+var _kind: LayoutProfile.Kind = LayoutProfile.Kind.WIDE
 
 var _coins_label: Label
 var _coin_caption: Label
@@ -45,6 +52,10 @@ var _mail_label: Label
 var _open_task_count := 0
 var _orders_card: PanelContainer
 var _orders_label: Label
+## 紧凑档的招牌菜入口（设置钮同款的图标按钮）；宽屏用房间上缘的便条
+var _signature_card: Control
+## 顶栏两端的焦点锚点：手柄从房间上来时落在这里（图鉴卡 / 设置钮）
+var _settings_button: Button
 var _clock_accumulator := 0.0
 var _coin_card: PanelContainer
 var _last_coins := -1
@@ -103,15 +114,22 @@ func refresh() -> void:
 
 
 func _build() -> void:
+	if _kind == LayoutProfile.Kind.NARROW:
+		_build_narrow()
+		return
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	row.offset_left = 26.0
-	row.offset_top = 30.0
-	row.offset_right = -26.0
+	# 宽屏沿用 26/30 的纸边距；中宽把行贴到 HUD 容器内沿（容器本身已由
+	# main._layout_room() 摆到 12,8 的位置），否则会多缩一圈、卡片被压窄。
+	var margin := 26.0 if _kind == LayoutProfile.Kind.WIDE else 0.0
+	var top := 30.0 if _kind == LayoutProfile.Kind.WIDE else 0.0
+	row.offset_left = margin
+	row.offset_top = top
+	row.offset_right = -margin
 	# 与设置按钮同高：整条 HUD 只有 HUD_HEIGHT，左半边的卡片也按这个基准压平
-	row.offset_bottom = 30.0 + HUD_HEIGHT
+	row.offset_bottom = top + HUD_HEIGHT
 	add_child(row)
 
 	row.add_child(_build_coin_card())
@@ -120,7 +138,53 @@ func _build() -> void:
 	row.add_child(_build_orders_card())
 	row.add_child(PanelKit.spacer())
 	row.add_child(_build_clock_card())
-	row.add_child(_build_settings_button())
+	_settings_button = _build_settings_button()
+	row.add_child(_settings_button)
+
+
+## 竖屏两行：上行「铜币 + 图鉴」，下行「信箱/订单（有才显示）+ 时钟 + 设置」。
+## 540 设计宽的画布放不下四张卡加进度条，拆两行后每个入口仍有 58px 触控高度。
+func _build_narrow() -> void:
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 8)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.set_anchors_preset(Control.PRESET_FULL_RECT)
+	stack.offset_left = 0.0
+	stack.offset_top = 0.0
+	stack.offset_right = 0.0
+	stack.offset_bottom = 0.0
+	add_child(stack)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 10)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(top_row)
+	top_row.add_child(_build_coin_card())
+	top_row.add_child(_build_catalog_card())
+	top_row.add_child(PanelKit.spacer())
+	# 招牌菜与设置同放第一行右端，第二行只留信箱/订单
+	top_row.add_child(_build_signature_card())
+	_settings_button = _build_settings_button()
+	top_row.add_child(_settings_button)
+
+	var bottom_row := HBoxContainer.new()
+	bottom_row.add_theme_constant_override("separation", 10)
+	bottom_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(bottom_row)
+	bottom_row.add_child(_build_mail_card())
+	bottom_row.add_child(_build_orders_card())
+	bottom_row.add_child(PanelKit.spacer())
+
+
+## 换档位：整条 HUD 重建（行结构从单行变两行，改尺寸做不到）
+func apply_layout(kind: LayoutProfile.Kind) -> void:
+	if _kind == kind and not get_children().is_empty():
+		refresh()
+		return
+	_kind = kind
+	PanelKit.clear(self)
+	_build()
+	refresh()
 
 
 ## 一张纸牌的统一外壳：白纸 + 墨线 + 贴纸厚度
@@ -129,8 +193,8 @@ func _card(content: Control) -> PanelContainer:
 	var style := PanelKit.slab(PanelKit.CARD, PanelKit.INK, 5, 2)
 	# HUD 卡片统一 HUD_HEIGHT 高，内容上下只留 2px（15px 小标题 + 24px 数值刚好 54px），
 	# 避免被 slab 的默认 16px 内边距撑高，也让卡片与 58px 的设置按钮同高。
-	style.content_margin_left = 14.0
-	style.content_margin_right = 14.0
+	style.content_margin_left = 10.0 if _kind == LayoutProfile.Kind.NARROW else 14.0
+	style.content_margin_right = style.content_margin_left
 	style.content_margin_top = 2.0
 	style.content_margin_bottom = 2.0
 	card.add_theme_stylebox_override("panel", style)
@@ -190,7 +254,9 @@ func _build_catalog_card() -> Control:
 	box.add_child(text_box)
 
 	_catalog_bar = ProgressBar.new()
-	_catalog_bar.custom_minimum_size = Vector2(132, 9)
+	# 竖屏画布 500 宽，132 的进度条会和铜币卡一起把上行挤爆；缩到 76 仍能看出比例。
+	var bar_width := 76.0 if _kind == LayoutProfile.Kind.NARROW else 132.0
+	_catalog_bar.custom_minimum_size = Vector2(bar_width, 9)
 	_catalog_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_catalog_bar.show_percentage = false
 	_catalog_bar.max_value = 1.0
@@ -279,6 +345,34 @@ func get_orders_card() -> Control:
 	return _orders_card
 
 
+## 手柄跨层导航的锚点：主界面把入口卡的「上」接到这两张常驻卡上
+func get_catalog_card() -> Control:
+	return _catalog_card
+
+
+func get_settings_button() -> Control:
+	return _settings_button
+
+
+## 紧凑档的招牌菜入口：和设置钮同尺寸的图标按钮，放在第一行右端。
+func _build_signature_card() -> Control:
+	var button := PanelKit.icon_button("ui/trophy.svg", HUD_HEIGHT, 26.0)
+	button.name = "SignatureButton"
+	button.pressed.connect(_emit_signature)
+	PanelKit.tooltip(button, I18n.t("ui.ambient.sign_label"))
+	_signature_card = button
+	return button
+
+
+func _emit_signature() -> void:
+	Sfx.play(Sfx.Intent.TAB)
+	signature_requested.emit()
+
+
+func get_signature_card() -> Control:
+	return _signature_card
+
+
 func _on_orders_card_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# 先松焦点再开面板：面板打开时会记下「关掉后把焦点还给谁」，还回来的时候
@@ -344,7 +438,9 @@ func _build_clock_card() -> Control:
 
 func _build_settings_button() -> Control:
 	# 不给提示：齿轮图标 + 位置已经把「设置」说完，再多一个只写着「设置」的气泡是纯冗余。
-	var button := PanelKit.icon_button("ui/settings.svg", HUD_HEIGHT, 30.0)
+	# 竖屏把触控目标抬到 58：贴着 HUD 行高，也是窄档里手指最容易命中的尺寸。
+	var side := 58.0 if _kind == LayoutProfile.Kind.NARROW else HUD_HEIGHT
+	var button := PanelKit.icon_button("ui/settings.svg", side, 30.0)
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.pressed.connect(func() -> void:
 		Sfx.play(Sfx.Intent.CLICK)
@@ -410,6 +506,9 @@ func _toggle_clock_mode() -> void:
 
 
 func _refresh_clock() -> void:
+	# 竖屏不建时钟卡：_process 还在走，这里直接跳过
+	if _clock_card == null and _clock_label == null:
+		return
 	if _show_playtime:
 		var total := GameState.get_play_seconds()
 		var hours := int(total / 3600)
@@ -484,6 +583,9 @@ func _on_language_changed(_event: Event) -> void:
 	PanelKit.tooltip(_orders_card, I18n.t("ui.hud.orders_tooltip"))
 	PanelKit.tooltip(_catalog_card, I18n.t("ui.hud.catalog_tooltip"))
 	PanelKit.tooltip(_mail_card, I18n.t("ui.hud.mail_tooltip"))
+	# 招牌菜卡只在紧凑档存在，文案跟着语言走
+	if _signature_card != null and is_instance_valid(_signature_card):
+		PanelKit.tooltip(_signature_card, I18n.t("ui.ambient.sign_label"))
 	# 时钟的 tooltip 与数字都随语言/模式重算
 	_refresh_clock()
 	# 铜币走 big_number_text，中文用「万/亿」、英文用 k/M/B —— 单位跟着语言变，

@@ -14,7 +14,7 @@ extends RefCounted
 
 const MUSIC_ROOT := "res://assets/audio/music/"
 const SUPPORTED := [".ogg", ".mp3", ".wav"]
-const DEFAULT_CROSSFADE := 1.5
+const DEFAULT_CROSSFADE := 0.6
 
 ## 打包后 DirAccess 在 Web 上列不出被 remap 的音频条目，所以先按已知曲目探一遍；
 ## 目录里另外放进去的曲目仍会被列出来（开发时丢文件即可，不必改这个常量）。
@@ -100,6 +100,11 @@ static func play_random(crossfade: float = DEFAULT_CROSSFADE) -> bool:
 
 
 ## 播放一首；素材缺失时返回 false（同一条曲目的缺失只警告一次，避免刷屏）
+##
+## 换曲前先把旧曲硬停并归还播放器。SoundManager 的交叉淡出是「先 stop(2*crossfade)
+## 再淡入新曲」，淡出 tween 会被下一次 stop 反复重置，快速切歌时旧曲停在 -55 dB
+## 仍在播放（2026-11-09 双 BGM 反馈）。音乐是单轨场景，硬切一秒内听不出来，
+## 宁可不要交叉淡出。
 static func play(track: String, crossfade: float = DEFAULT_CROSSFADE) -> bool:
 	var manager := _manager()
 	if manager == null:
@@ -117,10 +122,24 @@ static func play(track: String, crossfade: float = DEFAULT_CROSSFADE) -> bool:
 	if resource == null:
 		push_error("[Music] 音乐加载失败：%s" % path)
 		return false
+	_retire_old_tracks(manager)
 	_player = manager.play_music(resource, crossfade)
 	_current_track = track
 	_drop_prefetch()
 	return true
+
+
+## 把当前仍在播的旧曲全部停掉并归还播放器，保证同一时刻只有一首 BGM。
+static func _retire_old_tracks(manager: Node) -> void:
+	var pool: Node = manager.get("music") as Node
+	if pool == null:
+		return
+	var busy: Array = (pool.get("busy_players") as Array).duplicate()
+	for old in busy:
+		if old == null or not is_instance_valid(old):
+			continue
+		old.stop()
+		pool.call("mark_player_as_available", old)
 
 
 ## 快到尾巴时把下一首读到内存里（后台线程），真正切歌时就不用等磁盘了。

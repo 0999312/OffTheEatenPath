@@ -31,11 +31,42 @@ const DANGER_DEEP := Color(0.682, 0.322, 0.251) # #AE5240 深赭红：纸片底 
 const ICON_ROOT := "res://assets/icons/"
 static var _icon_cache: Dictionary = {}
 
+## 字号倍率：窄屏（LayoutProfile.NARROW）设 1.1，其余档位保持 1.0。
+## 只影响 PanelKit 造出来的文字；已经建好的节点要等所属层重建时才会变，
+## 所以换档位时 main 会重建 HUD / 入口卡 / 采集带 / 桌面。
+static var font_scale := 1.0
+
+## 紧凑档的可用正文宽度上限（0 = 不限制）。`hint()` 的 min_width 是「别窄过这个
+## 数」的排版提示，宽屏传 640/660 正常；竖屏卡片只有 ~484 px，照抄就会把卡片
+## 撑出屏幕（2026-11-09 用户竖屏实测：设置面板整块超框）。main 在切档时写入，
+## 所有面板的 hint 自动收在卡片内。
+static var fit_width := 0.0
+
+
+## 把设计字号换成当前档位实际用的字号（四舍五入到整像素）。
+static func scaled(px: int) -> int:
+	if is_equal_approx(font_scale, 1.0):
+		return px
+	return maxi(1, int(round(float(px) * font_scale)))
+
+
+## 紧凑档收窄排版提示宽度；宽屏原样返回。
+static func _fit(min_width: float) -> float:
+	if fit_width <= 0.0:
+		return min_width
+	return minf(min_width, fit_width)
+
+
+## 面板里写死的正文/分栏宽（660 的正文、300 的详情列）在紧凑档要收进卡片。
+## 与 hint() 同一套 fit_width，避免正文容器把卡片撑出屏幕。
+static func fitted(width: float) -> float:
+	return _fit(width)
+
 
 static func label(text: String, font_size: int = 19, color: Color = INK) -> Label:
 	var node := Label.new()
 	node.text = text
-	node.add_theme_font_size_override("font_size", font_size)
+	node.add_theme_font_size_override("font_size", scaled(font_size))
 	node.add_theme_color_override("font_color", color)
 	return node
 
@@ -57,7 +88,7 @@ static func hint(text: String, min_width: float = 0.0) -> Label:
 	var node := label(text, 16, INK_SOFT)
 	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if min_width > 0.0:
-		node.custom_minimum_size.x = min_width
+		node.custom_minimum_size.x = _fit(min_width)
 	return node
 
 
@@ -69,7 +100,7 @@ static func hint_inline(text: String, min_width: float = 0.0) -> Label:
 	var node := label(text, 16, INK_SOFT)
 	node.autowrap_mode = TextServer.AUTOWRAP_OFF
 	if min_width > 0.0:
-		node.custom_minimum_size.x = min_width
+		node.custom_minimum_size.x = _fit(min_width)
 	return node
 
 
@@ -215,7 +246,7 @@ static func button(text: String, sound: int = Sfx.Intent.CLICK) -> Button:
 	# 可聚焦：键盘/手柄是鼠标的替补（用户 2026-10-27 拍板），Tab 要能走到每个按钮
 	node.focus_mode = Control.FOCUS_ALL
 	node.custom_minimum_size.y = 42
-	node.add_theme_font_size_override("font_size", 18)
+	node.add_theme_font_size_override("font_size", scaled(18))
 	if sound != Sfx.Intent.NONE:
 		node.pressed.connect(func() -> void: Sfx.play(sound))
 	attach_press_motion(node)
@@ -230,7 +261,7 @@ static func sticker(text: String, icon_path: String = "", sound: int = Sfx.Inten
 	node.focus_mode = Control.FOCUS_ALL
 	node.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	node.custom_minimum_size.y = 42
-	node.add_theme_font_size_override("font_size", 18)
+	node.add_theme_font_size_override("font_size", scaled(18))
 	node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if not icon_path.is_empty():
 		node.icon = icon_texture(icon_path, icon_size)
@@ -257,7 +288,7 @@ static func primary_button(text: String, sound: int = Sfx.Intent.NONE, min_heigh
 	node.text = text
 	node.focus_mode = Control.FOCUS_ALL
 	node.custom_minimum_size = Vector2(0.0, min_height)
-	node.add_theme_font_size_override("font_size", 20)
+	node.add_theme_font_size_override("font_size", scaled(20))
 	node.add_theme_stylebox_override("normal", _primary_box(ACCENT_DEEP))
 	node.add_theme_stylebox_override("hover", _primary_box(ACCENT_DEEP.lightened(0.12)))
 	node.add_theme_stylebox_override("pressed", _primary_box(ACCENT_DEEP.darkened(0.10)))
@@ -605,7 +636,7 @@ static func fold_section(title_text: String, folded := false) -> FoldableContain
 	node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	node.title = title_text
 	node.folded = folded
-	node.add_theme_font_size_override("font_size", 19)
+	node.add_theme_font_size_override("font_size", scaled(19))
 	node.add_theme_color_override("font_color", INK)
 	node.add_theme_color_override("hover_font_color", ACCENT_DEEP)
 	node.add_theme_color_override("collapsed_font_color", INK)

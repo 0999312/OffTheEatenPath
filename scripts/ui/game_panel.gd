@@ -694,11 +694,16 @@ func _build_shell() -> void:
 	# 注意：canvas_items + aspect=expand 下 16:9 的设计视口恒为 1280×720，
 	# 这一条在 16:9 上取不到效果（只会等比放大），真正受益的是 4:3 / 带鱼屏——
 	# 1024×768 实测卡片 566 → 760，图鉴食物页列表 143px → 295px（自检 S10）。
+	var kind := LayoutProfile.current_kind
 	var card_size := CARD_SIZE
-	var view_height := size.y
-	if view_height <= 0.0:
-		view_height = get_viewport_rect().size.y
-	card_size.y = clampf(view_height - 112.0, CARD_SIZE.y, 760.0)
+	var view_size := size
+	if view_size.x <= 0.0 or view_size.y <= 0.0:
+		view_size = get_viewport_rect().size
+	if kind == LayoutProfile.Kind.NARROW:
+		# 竖屏把纸铺满可用宽度：540 的设计宽下再留 112 的边，内容会被挤成一列窄条
+		card_size = Vector2(maxf(view_size.x - 24.0, 320.0), maxf(view_size.y - 32.0, 360.0))
+	else:
+		card_size.y = clampf(view_size.y - 112.0, CARD_SIZE.y, 760.0)
 	stack.custom_minimum_size = card_size
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(stack)
@@ -707,10 +712,17 @@ func _build_shell() -> void:
 
 	var card := PanelContainer.new()
 	var card_style := PanelKit.slab(PanelKit.CARD, PanelKit.INK, 6, 2, false)
-	card_style.content_margin_left = 30.0
-	card_style.content_margin_top = 24.0
-	card_style.content_margin_right = 30.0
-	card_style.content_margin_bottom = 20.0
+	var pad_x := 30.0
+	var pad_top := 24.0
+	var pad_bottom := 20.0
+	if kind == LayoutProfile.Kind.NARROW:
+		pad_x = 16.0
+		pad_top = 14.0
+		pad_bottom = 12.0
+	card_style.content_margin_left = pad_x
+	card_style.content_margin_top = pad_top
+	card_style.content_margin_right = pad_x
+	card_style.content_margin_bottom = pad_bottom
 	card.add_theme_stylebox_override("panel", card_style)
 	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack.add_child(card)
@@ -737,7 +749,9 @@ func _build_shell() -> void:
 	header.add_child(_title_label)
 	header.add_child(PanelKit.spacer())
 	# 关闭音由 _on_close 统一给，按钮本身不再叠一层
-	var close_button := PanelKit.icon_button("feedback/cross.svg", 46.0, 26.0)
+	# 竖屏把关闭钮放大到 56：右下角是单手最容易够到的位置，别让它只有 46
+	var close_side := 56.0 if kind == LayoutProfile.Kind.NARROW else 46.0
+	var close_button := PanelKit.icon_button("feedback/cross.svg", close_side, 26.0)
 	close_button.pressed.connect(close_self)
 	header.add_child(close_button)
 

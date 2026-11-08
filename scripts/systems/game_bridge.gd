@@ -220,6 +220,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_panel(UIKeys.MAIL)
 	elif event.is_action_pressed("panel_research"):
 		toggle_panel(UIKeys.RESEARCH)
+	elif event.is_action_pressed("panel_orders"):
+		toggle_panel(UIKeys.ORDERS)
+	elif event.is_action_pressed("panel_warehouse"):
+		toggle_panel(UIKeys.WAREHOUSE)
 	elif event.is_action_pressed("panel_settings"):
 		toggle_panel(UIKeys.SETTINGS)
 	elif event.is_action_pressed("ui_cancel"):

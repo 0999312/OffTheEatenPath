@@ -62,7 +62,9 @@ func _kitchen_row() -> VBoxContainer:
 		refresh()
 	)
 	# 和下面的设备行同一套结构：差多少直接写在按钮旁边，不让人自己减（报告 P2-4）
-	var action := PanelKit.hbox(10)
+	var compact := LayoutProfile.current_kind != LayoutProfile.Kind.WIDE
+	# 竖屏「铜币还差」放按钮下面，一行并排会顶出卡片。
+	var action: BoxContainer = PanelKit.vbox(6) if compact else PanelKit.hbox(10)
 	action.add_child(button)
 	if GameState.coins < cost:
 		var short := PanelKit.label(I18n.t("ui.common.coins_short", [cost - GameState.coins]), 17, PanelKit.INK_SOFT)
@@ -109,8 +111,9 @@ func _facility_row(facility: FacilityDef) -> VBoxContainer:
 	return row
 
 
-func _upgrade_row(facility: FacilityDef, upgrade: FacilityUpgrade) -> HBoxContainer:
-	var row := PanelKit.hbox(10)
+func _upgrade_row(facility: FacilityDef, upgrade: FacilityUpgrade) -> BoxContainer:
+	var compact := LayoutProfile.current_kind != LayoutProfile.Kind.WIDE
+	var row: BoxContainer = PanelKit.vbox(6) if compact else PanelKit.hbox(10)
 	var cost: Array[String] = [PanelKit.coins_text(upgrade.coin_cost)]
 	for stack in upgrade.materials:
 		if stack == null:

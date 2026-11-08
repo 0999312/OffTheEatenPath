@@ -5,6 +5,9 @@ extends GamePanel
 ## 条目写在代码里而不是 .tres：这些都是不可配置的法律文本，改成数据驱动没有收益，
 ## 反而会被当成游戏内容去改动。真正的权威清单在 `docs/THIRD_PARTY.md`，这里放摘要。
 ## 文案是翻译键：切语言后整块重建，许可文本本身不随游戏内容改。
+##
+## 反馈入口不在这里：按用户 2026-11-09 的要求，反馈必须放在设置面板顶部（致谢面板的
+## 上一层）并且显眼，这一页只负责第三方许可与致谢列表。
 
 const ENTRIES := [
 	{"title": "ui.credits.engine_title", "body": "ui.credits.engine_body"},

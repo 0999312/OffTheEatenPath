@@ -31,6 +31,31 @@ func setup_arrows(open_texture: Texture2D, folded_texture: Texture2D) -> void:
 	queue_redraw()
 
 
+## 手柄：分区标题被聚焦时，方向键下应该进入正文，而不是跳到下一个分区标题。
+## Godot 的几何导航会跳过自己的子控件，所以在标题上手动把焦点送进去。
+func _gui_input(event: InputEvent) -> void:
+	if folded or not event.is_action_pressed("ui_down"):
+		return
+	var target := _first_focusable(self)
+	if target == null:
+		return
+	target.grab_focus()
+	accept_event()
+
+
+func _first_focusable(node: Node) -> Control:
+	for child in node.get_children():
+		var control := child as Control
+		if control != null and control.visible and control.focus_mode == Control.FOCUS_ALL:
+			return control
+		if not child.visible:
+			continue
+		var deeper := _first_focusable(child)
+		if deeper != null:
+			return deeper
+	return null
+
+
 func _draw() -> void:
 	var texture := _arrow_folded if folded else _arrow_open
 	if texture == null:

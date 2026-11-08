@@ -32,6 +32,10 @@ const CARD_SIZE := Vector2(192.0, 76.0)
 const CARD_GAP := 16
 
 var _row: HBoxContainer
+## 卡片真正的父容器：宽/中宽是 _row，竖屏是网格；外层可能再包一个居中容器
+var _cards_parent: Container
+## 当前布局档位；由 main 在窗口尺寸变化时通过 apply_layout() 推下来
+var _kind: LayoutProfile.Kind = LayoutProfile.Kind.WIDE
 ## 材料键 → {"root": PanelContainer, "state": Label, "chips": Array[Control]}
 var _cards: Dictionary = {}
 var _tick_left := 0.0
@@ -39,9 +43,7 @@ var _tick_left := 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	offset_top = -BAND_HEIGHT
-	offset_bottom = -12.0
+	_apply_band()
 	EventBus.subscribe(EVENT_MATERIAL, _on_state_changed)
 	EventBus.subscribe(EVENT_FACILITY, _on_state_changed)
 	EventBus.subscribe(EVENT_RESTORED, _on_language_changed)
@@ -86,16 +88,70 @@ func _on_letter_read(_event: Variant = null) -> void:
 func _rebuild() -> void:
 	PanelKit.clear(self)
 	_cards.clear()
+	var host := _make_host()
+	add_child(host)
+	for harvest in GameState.get_harvest_points():
+		if not GameState.is_harvest_unlocked(harvest):
+			continue
+		_cards_parent.add_child(_card(harvest))
+	_refresh_states()
+
+
+## 换档位：横带高度、卡片尺寸、排列方式（单行 / 两列网格）都变，整块重建
+func apply_layout(kind: LayoutProfile.Kind) -> void:
+	if _kind == kind and not get_children().is_empty():
+		_rebuild()
+		return
+	_kind = kind
+	_apply_band()
+	_rebuild()
+
+
+## 横带贴底：窄档两列要 184px；宽屏（含横屏手机）保持原来的 92px。
+func _apply_band() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	match _kind:
+		LayoutProfile.Kind.NARROW:
+			offset_top = -184.0
+			offset_bottom = -16.0
+		_:
+			offset_top = -BAND_HEIGHT
+			offset_bottom = -12.0
+
+
+## 宽/中宽用横排一行；竖屏用 2 列网格，两行摆下四块产地。
+## 返回的是外层容器；卡片挂到 _cards_parent（竖屏时是网格本身）。
+func _make_host() -> Container:
+	if _kind == LayoutProfile.Kind.NARROW:
+		var center := CenterContainer.new()
+		center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 10)
+		grid.add_theme_constant_override("v_separation", 10)
+		grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		center.add_child(grid)
+		_cards_parent = grid
+		return center
 	_row = PanelKit.hbox(CARD_GAP)
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_row)
-	for harvest in GameState.get_harvest_points():
-		if not GameState.is_harvest_unlocked(harvest):
-			continue
-		_row.add_child(_card(harvest))
-	_refresh_states()
+	_cards_parent = _row
+	return _row
+
+
+func _card_size() -> Vector2:
+	match _kind:
+		LayoutProfile.Kind.NARROW:
+			return Vector2(242.0, 76.0)
+		_:
+			return CARD_SIZE
+
+
+func _seal_size() -> float:
+	return 40.0
 
 
 func _card(harvest: HarvestDef) -> Control:
@@ -107,8 +163,16 @@ func _card(harvest: HarvestDef) -> Control:
 	var icon_path := ItemIcons.tag_path(harvest.tag)
 
 	var card := PanelKit.paper(PanelKit.CARD_HI, 8)
-	card.add_theme_stylebox_override("panel", PanelKit.slab(PanelKit.CARD_HI, PanelKit.INK, 8, 2, true))
-	card.custom_minimum_size = CARD_SIZE
+	var style := PanelKit.slab(PanelKit.CARD_HI, PanelKit.INK, 8, 2, true)
+	# 设计稿卡是 192×76，默认 20/16 的纸边距刚好；竖屏卡边距略收，给两列让位。
+	match _kind:
+		LayoutProfile.Kind.NARROW:
+			style.content_margin_left = 12.0
+			style.content_margin_right = 12.0
+			style.content_margin_top = 6.0
+			style.content_margin_bottom = 6.0
+	card.add_theme_stylebox_override("panel", style)
+	card.custom_minimum_size = _card_size()
 	# 所有动效都以基准角为原点：连点不会把中间态当成新的 0 度
 	card.set_meta(&"_base_rotation", 0.0)
 	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -121,7 +185,7 @@ func _card(harvest: HarvestDef) -> Control:
 	var row := PanelKit.hbox(10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var seal := ItemBadge.new()
-	seal.configure(icon_path, name_text, ItemIcons.accent_for(icon_path), 40.0)
+	seal.configure(icon_path, name_text, ItemIcons.accent_for(icon_path), _seal_size())
 	seal.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(seal)
 

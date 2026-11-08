@@ -1,5 +1,5 @@
 class_name FilterBar
-extends HBoxContainer
+extends HFlowContainer
 ## 列表页的检索条：搜索 + 分段筛选 + 「更多筛选」浮层 + 分组 + 排序。
 ##
 ## 它只摆控件、记当前选择、发 `changed`；**不碰**筛选逻辑——哪些条目留下、

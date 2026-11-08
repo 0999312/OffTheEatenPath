@@ -121,7 +121,7 @@ func _open_upgrade_popup() -> void:
 	margin.add_theme_constant_override("margin_bottom", 12)
 	popup.add_child(margin)
 	var box := PanelKit.vbox(7)
-	box.custom_minimum_size.x = 320
+	box.custom_minimum_size.x = PanelKit.fitted(320.0)
 	margin.add_child(box)
 
 	var level := GameState.get_merchant_level()
@@ -317,7 +317,8 @@ func _fill_page() -> void:
 
 func _make_card_grid() -> GridContainer:
 	var grid := GridContainer.new()
-	grid.columns = 3
+	# 竖屏卡片内容区只有 ~484：三列每列 160 会顶出右缘，降到两列。
+	grid.columns = 2 if LayoutProfile.current_kind != LayoutProfile.Kind.WIDE else 3
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
@@ -581,7 +582,7 @@ func _open_trade(item: ItemDef, card: ShopCard) -> void:
 	margin.add_theme_constant_override("margin_bottom", 12)
 	popup.add_child(margin)
 	var box := PanelKit.vbox(7)
-	box.custom_minimum_size.x = 300
+	box.custom_minimum_size.x = PanelKit.fitted(300.0)
 	margin.add_child(box)
 
 	box.add_child(PanelKit.label(item.localized(), 20))

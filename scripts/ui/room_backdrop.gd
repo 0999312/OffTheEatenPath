@@ -14,6 +14,8 @@ const WASHES: Array[Dictionary] = [
 
 const GRAIN_COUNT := 520
 const GRAIN_SEED := 20251024
+## 颗粒纹理边长：背景颗粒更稀，512 平铺后目测不出重复
+const GRAIN_TEXTURE_SIZE := 512
 const FLOOR_LINE_RATIO := 0.80
 
 ## 水彩晕重画的间隔：漂移是二三十秒一轮的慢动作，20 帧/秒已经比肉眼更细。
@@ -42,7 +44,7 @@ const WASH_BREATH_AMOUNT := 0.035
 const WASH_ALPHA_SPEED := 0.13
 const WASH_ALPHA_AMOUNT := 0.10
 
-var _grain: Array[Vector3] = []
+var _grain_texture: Texture2D
 var _wash_texture: Texture2D
 ## 从进树开始累计的时间：驱动水彩晕的相位，不用 Timer 也不依赖系统时钟
 var _time := 0.0
@@ -52,7 +54,7 @@ var _redraw_left := 0.0
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_build_grain()
+	_grain_texture = _build_grain_texture()
 	_wash_texture = _build_wash_texture()
 	resized.connect(_on_resized)
 
@@ -70,13 +72,31 @@ func _on_resized() -> void:
 	queue_redraw()
 
 
-## 预先算好颗粒点，避免每帧重新随机（窗口高频重绘时会抖）
-func _build_grain() -> void:
-	_grain.clear()
+## 预生成颗粒纹理：520 个点在 512² 内一次画好，之后每次重绘只贴一张图。
+## 旧实现每次 20fps 的重绘都要提交 520 条 draw_circle，叠加全屏纸纹后是主要开销。
+func _build_grain_texture() -> Texture2D:
+	var tint := Color(0.13, 0.19, 0.24, 0.055)
+	var img := Image.create_empty(GRAIN_TEXTURE_SIZE, GRAIN_TEXTURE_SIZE, false, Image.FORMAT_RGBA8)
+	img.fill(Color(tint.r, tint.g, tint.b, 0.0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GRAIN_SEED
-	for i in GRAIN_COUNT:
-		_grain.append(Vector3(rng.randf(), rng.randf(), rng.randf_range(0.7, 1.9)))
+	for index in GRAIN_COUNT:
+		var center := Vector2i(
+				int(rng.randf() * float(GRAIN_TEXTURE_SIZE)),
+				int(rng.randf() * float(GRAIN_TEXTURE_SIZE)))
+		var limit := maxf(rng.randf_range(0.7, 1.9), 1.0)
+		var span := ceili(limit)
+		for offset_y in range(-span, span + 1):
+			for offset_x in range(-span, span + 1):
+				var distance := Vector2(float(offset_x), float(offset_y)).length()
+				if distance > limit:
+					continue
+				var px := center + Vector2i(offset_x, offset_y)
+				if px.x < 0 or px.y < 0 or px.x >= GRAIN_TEXTURE_SIZE or px.y >= GRAIN_TEXTURE_SIZE:
+					continue
+				var alpha := tint.a * (1.0 - distance / (limit + 0.001))
+				img.set_pixel(px.x, px.y, Color(tint.r, tint.g, tint.b, alpha))
+	return ImageTexture.create_from_image(img)
 
 
 ## 白色径向渐变：中心不透明，边缘透明；绘制时靠 modulate 上色。
@@ -133,7 +153,6 @@ func _draw() -> void:
 			var rect := Rect2(center - Vector2.ONE * (diameter * 0.5), Vector2.ONE * diameter)
 			draw_texture_rect(_wash_texture, rect, false, tint)
 
-	# 纸纹颗粒
-	var grain_color := Color(0.13, 0.19, 0.24, 0.055)
-	for point in _grain:
-		draw_circle(Vector2(point.x * area.x, point.y * area.y), point.z, grain_color)
+	# 纸纹颗粒：预生成的平铺纹理，一次绘制命令
+	if _grain_texture != null:
+		draw_texture_rect(_grain_texture, Rect2(Vector2.ZERO, area), true)

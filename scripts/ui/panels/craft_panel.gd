@@ -154,7 +154,9 @@ func _rebuild_content() -> void:
 	if keep_scroll < 0 and is_instance_valid(_list_scroll):
 		keep_scroll = _list_scroll.scroll_vertical
 
-	var row := PanelKit.hbox(20)
+	var compact := LayoutProfile.current_kind != LayoutProfile.Kind.WIDE
+	# 宽屏左右分栏（列表 1.5 份、详情 1 份）；竖屏并排会各自被挤到放不下，改为上下列。
+	var row: BoxContainer = PanelKit.vbox(20) if compact else PanelKit.hbox(20)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(row)
 
@@ -190,9 +192,9 @@ func _rebuild_content() -> void:
 		var folded := bool(_folded.get(group_id, false)) and group_id != selected_group
 		var section := PanelKit.fold_section(_group_title(group_id, members.size()), folded)
 		section.folding_changed.connect(_on_group_folding_changed.bind(group_id))
-		# 每行永远三列：HFlowContainer 会随宽度一会 2 一会 3（Q2 已否决）
+		# 宽屏每行三列（Q2 否决过 HFlow 的 2/3 抖动）；紧凑档只有半宽，降到两列。
 		var inner := GridContainer.new()
-		inner.columns = 3
+		inner.columns = 2 if compact else 3
 		inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		inner.add_theme_constant_override("h_separation", 10)
 		inner.add_theme_constant_override("v_separation", 10)
@@ -217,7 +219,7 @@ func _rebuild_content() -> void:
 
 	# 右侧详情：可以滚，但不画滚动条（面板里只留左列那一条）
 	var detail_scroll := ScrollContainer.new()
-	detail_scroll.custom_minimum_size = Vector2(300, 320)
+	detail_scroll.custom_minimum_size = Vector2(0, 320) if compact else Vector2(300, 320)
 	detail_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_scroll.size_flags_stretch_ratio = 1.0
 	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL

@@ -54,3 +54,10 @@ func apply_parameters() -> void:
 	shader_material.set_shader_parameter("color", ray_color)
 	shader_material.set_shader_parameter("hdr", hdr)
 	shader_material.set_shader_parameter("seed", noise_seed)
+
+
+## 紧凑档（手机竖屏/横屏）关掉全屏 god rays：每帧几百万片元跑多采样 shader，
+## 在移动 GPU 上是纯 fillrate 成本，画面收益却很小。宽屏保持原样。
+## 2026-11-09 按用户 D2「光束可以考虑降级」处理。
+func apply_quality(compact: bool) -> void:
+	visible = not compact
